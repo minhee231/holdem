@@ -17,11 +17,16 @@ test('앉으면 시작하고, 새로고침해도 이어지고, 나가면 정리�
   assert.throws(() => r.call(a, 'act', { type: 'call', seq: -1 }), /상황/);
   assert.throws(() => r.call('가짜', 'away', {}), /다시/);
   r.call(a, 'act', { type: 'call', seq: va.seq });
+  r.call(b, 'chat', { text: ` <b>안녕</b> ${'가'.repeat(200)}` }); r.call(b, 'chat', { text: '   ' });
+  assert.equal(va.chat.length, 1); assert.equal(va.chat[0].name, '나'); assert.equal(va.chat[0].text.length, 80);
+  for (let i = 0; i < 4; i++) r.call(b, 'chat', { text: `${i}` });
+  assert.throws(() => r.call(b, 'chat', { text: '도배' }), /천천히/);
   stop(); assert.equal(va.players[1].online, false);
   // 방장 새로고침
   const mine = va.players[0].cards, seq = va.seq, text = JSON.stringify(r.save());
   r.close(); r = Room.restore(JSON.parse(text));
   r.attach(a, v => va = v); r.attach(b, v => vb = v);
+  assert.equal(va.chat.length, 5);
   assert.deepEqual(va.players[0].cards, mine); assert.equal(va.seq, seq); assert.equal(va.turn, vb.me);
   r.call(b, 'act', { type: 'call', seq: vb.seq });
   assert.equal(va.board.length, 3);

@@ -2,17 +2,19 @@
 import { Table, randomInt } from './poker.js';
 
 const TURN = 40_000, GONE_TURN = 8_000, STREET = 1_300, SHOW = 7_000, FOLD_SHOW = 3_000, FORGET = 180_000;
+const CHAT_LEN = 80, CHAT_KEEP = 20; // 한 번에 보내는 양이 연결 한도(16KB)를 넘지 않게
 const EMOTES = ['ㅋㅋㅋ', '쫄?', '뻥치네', '나이스', '아...', '빨리 좀'];
 
 export class Room {
-  table = new Table(); users = new Map(); deadline = 0; onchange = () => {};
+  table = new Table(); users = new Map(); deadline = 0; chat = []; onchange = () => {};
   constructor() { this.sweeper = setInterval(() => this.sweep(), 5000); }
 
   // 방장이 새로고침해도 이어갈 수 있게 저장하고 되살린다.
-  save() { return { table: this.table, users: [...this.users].map(([token, u]) => ({ token, id: u.id, face: u.face })) }; }
+  save() { return { table: this.table, chat: this.chat, users: [...this.users].map(([token, u]) => ({ token, id: u.id, face: u.face })) }; }
   static restore(data) {
     const r = new Room();
     Object.assign(r.table, data.table);
+    r.chat = data.chat || [];
     for (const { token, id, face } of data.users) r.users.set(token, { id, face, sinks: new Set(), emote: '', goneAt: Date.now() });
     r.schedule();
     return r;
@@ -26,7 +28,7 @@ export class Room {
       if (!u.sinks.size) continue;
       const v = table.view(u.id);
       for (const p of v.players) { p.online = this.online(p.id); p.emote = who.get(p.id)?.emote || ''; p.face = who.get(p.id)?.face ?? 0; }
-      Object.assign(v, { emotes: EMOTES, left: table.turn ? Math.max(0, this.deadline - Date.now()) : 0 });
+      Object.assign(v, { emotes: EMOTES, chat: this.chat, left: table.turn ? Math.max(0, this.deadline - Date.now()) : 0 });
       const text = JSON.stringify(v);
       for (const send of u.sinks) send(JSON.parse(text));
     }
@@ -72,6 +74,12 @@ export class Room {
     this.changed();
     return token;
   }
+  // 얼굴 위에 잠깐 뜨는 말풍선
+  bubble(u, text, ms) {
+    u.emote = text;
+    clearTimeout(u.timer);
+    u.timer = setTimeout(() => { u.emote = ''; this.broadcast(); }, ms);
+  }
   // 이 사람의 화면을 send로 계속 보낸다. 돌려주는 함수를 부르면 멈춘다.
   attach(token, send) {
     const u = this.users.get(token);
@@ -89,9 +97,15 @@ export class Room {
     else if (path === 'rebuy') table.rebuy(u.id);
     else if (path === 'leave') { table.leave(u.id); this.users.delete(token); }
     else if (path === 'emote' && EMOTES[data.n]) {
-      u.emote = EMOTES[data.n];
-      clearTimeout(u.timer);
-      u.timer = setTimeout(() => { u.emote = ''; this.broadcast(); }, 3000);
+      this.bubble(u, EMOTES[data.n], 3000);
+    } else if (path === 'chat') {
+      const text = String(data.text ?? '').trim().slice(0, CHAT_LEN), now = Date.now();
+      if (!text) return;
+      u.sent = (u.sent || []).filter(t => now - t < 5000);
+      if (u.sent.length >= 5) throw new Error('조금만 천천히 보내주세요');
+      u.sent.push(now);
+      this.chat = [...this.chat, { n: (this.chat.at(-1)?.n || 0) + 1, id: u.id, name: table.get(u.id).name, face: u.face, text }].slice(-CHAT_KEEP);
+      this.bubble(u, text, 4500);
     } else throw new Error('모르는 요청이에요');
     this.changed();
   }
