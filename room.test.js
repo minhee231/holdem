@@ -10,6 +10,13 @@ test('앉으면 시작하고, 새로고침해도 이어지고, 나가면 정리�
   assert.throws(() => r.join('나'), /이미 있는/); assert.throws(() => r.join('  '), /이름/);
   let va, vb;
   r.attach(a, v => va = v); const stop = r.attach(b, v => vb = v);
+  // 방장이 누르기 전에는 시작하지 않는다
+  await new Promise(r => setTimeout(r, 1800));
+  assert.equal(va.phase, 'wait'); assert.equal(va.started, false); assert.equal(va.host, va.me); assert.equal(vb.host, va.me);
+  assert.throws(() => r.call(b, 'start'), /방장만/);
+  const copy = Room.restore(JSON.parse(JSON.stringify(r.save())));
+  assert.equal(copy.started, false); assert.throws(() => copy.call(a, 'start'), /두 명/); copy.close();
+  r.call(a, 'start');
   await until(() => va?.phase === 'preflop');
   assert.deepEqual(va.players[1].cards, [null, null]); assert.ok(vb.players[1].cards.every(Boolean));
   assert.notEqual(va.players[0].face, va.players[1].face);
