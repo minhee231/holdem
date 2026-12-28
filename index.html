@@ -81,6 +81,7 @@ header button{padding:4px 11px;font-size:13px}
 
 footer{position:relative;z-index:4;background:#1b1624;border-top:1px solid var(--line);padding:9px 14px 11px;min-height:132px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;transition:box-shadow .3s}
 footer.mine{box-shadow:0 -3px 0 var(--gold),0 -14px 46px #ffc83d44}
+footer.lost #acts,footer.lost #emotes{display:none}
 .row{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap}
 #wait{font-weight:700;color:var(--dim)}.mine #wait{color:var(--gold)}
 #acts .big{font-size:18px;font-weight:700;padding:11px 24px;min-width:116px;box-shadow:0 4px 0 #0006}
@@ -96,6 +97,7 @@ footer.mine{box-shadow:0 -3px 0 var(--gold),0 -14px 46px #ffc83d44}
 #door button{width:100%;font-weight:700;font-size:17px;padding:11px}
 #door button.main{background:var(--gold);color:#2b1d00}
 #door hr{border:0;border-top:1px solid var(--line);margin:17px 0}
+#busy{min-height:22px;margin-top:10px;color:var(--gold);font-weight:700;text-align:center}
 #door .code{display:flex;gap:8px}#door .code input{margin:0;text-transform:uppercase;letter-spacing:5px;font-weight:700}#door .code button{width:auto}
 #help{border:1px solid var(--line);border-radius:14px;padding:20px 26px;color:var(--ink);background:var(--panel);max-width:430px}
 #help::backdrop{background:#000a}
@@ -119,9 +121,11 @@ footer.mine{box-shadow:0 -3px 0 var(--gold),0 -14px 46px #ffc83d44}
 </main>
 <footer id="foot"><div id="wait"></div><div id="acts" class="row"></div><div id="emotes" class="row"></div></footer>
 <div id="err" role="alert" hidden></div>
-<div id="door" hidden><form><h1>포커 한 판</h1><p>텍사스 홀덤, 2~8명. 칩은 진짜 돈이 아니에요.</p><label>이름<input id="name" maxlength="10" autocomplete="off"></label><button type="button" id="make">방 만들기</button><hr><label for="room4">받은 코드로 들어가기</label><div class="code"><input id="room4" maxlength="4" autocomplete="off" placeholder="ABCD"><button id="enter">들어가기</button></div></form></div>
+<div id="door" hidden><form><h1>포커 한 판</h1><p>텍사스 홀덤, 2~8명. 칩은 진짜 돈이 아니에요.</p><label>이름<input id="name" maxlength="10" autocomplete="off"></label><button type="button" id="make">방 만들기</button><hr><label for="room4">받은 코드로 들어가기</label><div class="code"><input id="room4" maxlength="4" autocomplete="off" placeholder="ABCD"><button id="enter">들어가기</button></div><div id="busy" role="status"></div></form></div>
 <dialog id="help"><b>센 순서</b><ol><li>로열 플러시: 같은 무늬 10 J Q K A</li><li>스트레이트 플러시: 같은 무늬로 연속 5장</li><li>포카드: 같은 숫자 4장</li><li>풀하우스: 3장 + 2장</li><li>플러시: 같은 무늬 5장</li><li>스트레이트: 연속 5장</li><li>트리플: 같은 숫자 3장</li><li>투페어: 2장 + 2장</li><li>원페어: 같은 숫자 2장</li><li>하이카드: 아무것도 없음</li></ol><form method="dialog"><button>닫기</button></form></dialog>
-<script>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js" integrity="sha384-x0YgkOr/3UOZP2CRDxGW9e0Q+2Qjyr3uJrm4xU32Y7ZCNAo7Cc7bjhrZMi/dwczu" crossorigin="anonymous"></script>
+<script type="module">
+import { net } from './net.js';
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 const num = n => Math.round(n).toLocaleString('ko-KR');
@@ -132,37 +136,41 @@ const COLORS = ['#e2574c', '#3f8ee8', '#efb02e', '#8c63e0', '#35b57c', '#e8762c'
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 // 방 코드는 주소(?room=ABCD)에, 내 자리 열쇠는 방마다 따로 저장한다.
 let room = (new URLSearchParams(location.search).get('room') || '').toUpperCase().slice(0, 4);
-let token = '', S = null, P = null, es = null, amount = 0, actKey = '', endsAt = 0;
+let token = '', S = null, P = null, lost = false, amount = 0, actKey = '', endsAt = 0;
 let held = new Map(), potShown = 0, winTimer; // held: 승리 연출이 끝날 때까지 보여줄 예전 칩
 
-async function post(path, data = {}) {
-  let out;
-  try { out = await (await fetch('/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, ...data }) })).json(); }
-  catch { out = { error: '서버와 연결이 끊겼어요' }; }
-  if (out.error) notify(out.error);
-  return out;
+async function post(path, data) {
+  try { await net.call(path, data); return true; } catch (e) { notify(e.message); return false; }
 }
 function notify(text, ok = false) {
   $('err').textContent = text; $('err').className = ok ? 'ok' : ''; $('err').hidden = false;
   clearTimeout(notify.t); notify.t = setTimeout(() => $('err').hidden = true, 3000);
 }
 function setRoom(code) { room = code; history.replaceState(null, '', code ? `?room=${code}` : location.pathname); }
-function listen() {
-  es?.close(); S = P = null; actKey = '';
-  for (const id of ['seats', 'bets', 'board', 'fx']) $(id).innerHTML = '';
+net.onview = v => {
+  if (!token) return;
+  P = S; S = v; endsAt = performance.now() + S.left; draw();
+};
+net.onlost = () => { lost = true; $('foot').classList.add('lost'); $('wait').textContent = '방장과 연결이 끊겼어요. 다시 연결하는 중...'; };
+net.onback = () => { lost = false; $('foot').classList.remove('lost'); if (S) draw(); };
+net.onended = text => { notify(text); door(); };
+function clear() {
+  S = P = null; actKey = ''; lost = false; $('foot').classList.remove('lost');
+  for (const id of ['seats', 'bets', 'board', 'fx', 'acts']) $(id).innerHTML = '';
+}
+function seated(out) {
+  token = out.token; room = out.code;
+  history.replaceState(null, '', `?room=${room}`);
   sessionStorage['seat:' + room] = localStorage['seat:' + room] = token;
   $('code').textContent = `방 ${room} · 링크 복사`;
   $('door').hidden = true;
-  es = new EventSource('/events?token=' + token);
-  es.onmessage = e => { P = S; S = JSON.parse(e.data); endsAt = performance.now() + S.left; draw(); };
-  // 서버가 이 토큰을 모르면(재시작 등) 연결이 닫힌 채로 남는다.
-  es.onerror = () => { if (es.readyState === EventSource.CLOSED) door(); };
 }
 function door() {
-  es?.close(); token = ''; S = null;
-  $('door').hidden = false; $('name').value = localStorage.nick || ''; $('room4').value = room; mark();
+  token = ''; clear();
+  $('door').hidden = false; $('name').value ||= localStorage.nick || ''; $('room4').value = room; mark();
   ($('name').value && room ? $('enter') : $('name')).focus();
 }
+function busy(text) { $('busy').textContent = text; for (const b of document.querySelectorAll('#door button')) b.disabled = !!text; }
 
 // ---------- 움직임 ----------
 const at = node => { const r = node.getBoundingClientRect(), o = $('room').getBoundingClientRect(); return [r.left + r.width / 2 - o.left, r.top + r.height / 2 - o.top]; };
@@ -237,7 +245,7 @@ function setPot(n) {
 // ---------- 화면 맞추기 ----------
 function draw() {
   const me = S.players.find(p => p.id === S.me);
-  if (!me) return door();
+  if (!me || token === '...') return;
   const newHand = !P || P.hand !== S.hand, moved = P && P.seq !== S.seq;
   const ended = P && S.phase === 'show' && P.phase !== 'show';
   const old = id => P?.players.find(p => p.id === id);
@@ -363,6 +371,7 @@ function celebrate() {
 
 // ---------- 조작 ----------
 function controls(me) {
+  if (lost) return;
   const o = S.options, turnName = S.players.find(p => p.id === S.turn)?.name;
   const others = S.players.filter(p => p !== me && !p.away && p.online && p.chips).length;
   const broke = me.chips === 0 && (S.phase === 'show' || !me.inHand);
@@ -396,26 +405,35 @@ $('acts').onclick = async e => {
   if (b.dataset.size) return size(b.dataset.size);
   const type = b.dataset.do;
   for (const x of $('acts').querySelectorAll('button')) x.disabled = true;
-  const out = type === 'rebuy' ? await post('rebuy') : await post('act', { type, amount, seq: S.seq });
-  if (out.error) { actKey = ''; controls(S.players.find(p => p.id === S.me)); }
+  const ok = type === 'rebuy' ? await post('rebuy') : await post('act', { type, amount, seq: S.seq });
+  if (!ok && S) { actKey = ''; controls(S.players.find(p => p.id === S.me)); }
 };
 $('emotes').onclick = e => { if (e.target.dataset.n) post('emote', { n: Number(e.target.dataset.n) }); };
 $('away').onclick = () => post('away', { away: !S.players.find(p => p.id === S.me).away });
-$('leave').onclick = async () => { await post('leave'); delete localStorage['seat:' + room]; delete sessionStorage['seat:' + room]; setRoom(''); door(); };
+$('leave').onclick = async () => {
+  if (net.hosting && S?.players.length > 1 && !confirm('방장이 나가면 방이 없어져요. 나갈까요?')) return;
+  token = '';
+  await net.leave();
+  delete localStorage['seat:' + room]; delete sessionStorage['seat:' + room];
+  room = ''; history.replaceState(null, '', location.pathname); door();
+};
 $('helpBtn').onclick = () => $('help').showModal();
 // 코드가 있으면 들어가기, 없으면 방 만들기가 기본 버튼
 function mark() { const c = !!$('room4').value.trim(); $('enter').classList.toggle('main', c); $('make').classList.toggle('main', !c); }
 $('room4').oninput = mark;
-async function sit(path) {
-  const out = await post(path, { name: $('name').value, room: $('room4').value });
-  if (!out.token) return;
-  localStorage.nick = $('name').value.trim(); token = out.token; setRoom(out.room); listen();
+async function sit(how) {
+  const name = $('name').value.trim();
+  if (!name) { notify('이름을 적어주세요'); return $('name').focus(); }
+  if (token) return;
+  clear(); token = '...'; busy('연결하는 중...');
+  try { seated(how === 'create' ? await net.create(name) : await net.join($('room4').value, name)); localStorage.nick = name; if (S) draw(); }
+  catch (e) { token = ''; notify(e.message); }
+  busy('');
 }
 $('make').onclick = () => sit('create');
 $('door').onsubmit = e => { e.preventDefault(); sit($('room4').value.trim() ? 'join' : 'create'); };
 $('code').onclick = async () => {
-  // 방장이 localhost로 열었으면 동기 PC에서 열리는 주소로 바꿔준다.
-  const base = ['localhost', '127.0.0.1'].includes(location.hostname) && S?.lan || location.origin, link = `${base}/?room=${room}`;
+  const link = `${location.origin}${location.pathname}?room=${room}`;
   try { await navigator.clipboard.writeText(link); }
   catch { // http 주소에서는 clipboard를 못 쓰는 브라우저가 있다.
     const t = document.createElement('textarea');
@@ -431,14 +449,16 @@ setInterval(() => {
   if (av) { av.style.setProperty('--t', t); av.style.setProperty('--tc', t < .25 ? 'var(--red)' : 'var(--gold)'); }
   if (S && !$('emotes').children.length) $('emotes').innerHTML = S.emotes.map((t, i) => `<button data-n="${i}">${t}</button>`).join('');
 }, 100);
-// 무료 서버는 15분간 새 요청이 없으면 잠들어 방이 사라진다. 방에 있는 동안만 깨워둔다.
-setInterval(() => { if (token) fetch('/ping').catch(() => {}); }, 4 * 60_000);
 addEventListener('resize', () => { if (S && token) { P = S; draw(); } });
 
 (async () => {
-  const mine = sessionStorage['seat:' + room];
-  token = mine || localStorage['seat:' + room] || '';
-  if (room && token && (await post('resume', { room, fresh: !mine })).ok) listen(); else door();
+  const mine = sessionStorage['seat:' + room], seat = mine || localStorage['seat:' + room];
+  door();
+  if (!room || !seat) return;
+  token = '...'; busy('내 자리로 돌아가는 중...');
+  try { if (await net.resume(room, seat, !mine)) { seated({ token: seat, code: room }); if (S) draw(); } else token = ''; }
+  catch (e) { token = ''; notify(e.message); }
+  busy('');
 })();
 </script>
 </body>

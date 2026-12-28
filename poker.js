@@ -1,5 +1,10 @@
 // 텍사스 홀덤 규칙. 통신이나 시간은 모르고, 상태와 행동만 다룬다.
-import { randomInt } from 'node:crypto';
+// 0 이상 n 미만의 고른 난수. 브라우저와 Node에서 똑같이 돈다.
+export function randomInt(n) {
+  const limit = Math.floor(2 ** 32 / n) * n, box = new Uint32Array(1);
+  do crypto.getRandomValues(box); while (box[0] >= limit);
+  return box[0] % n;
+}
 
 export const SMALL = 10, BIG = 20, STACK = 2000, SEATS = 8;
 const HANDS = ['하이카드', '원페어', '투페어', '트리플', '스트레이트', '플러시', '풀하우스', '포카드', '스트레이트 플러시'];
